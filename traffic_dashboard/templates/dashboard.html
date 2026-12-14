@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pemantauan Kemacetan Kota</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.plot.ly/plotly-3.0.1.min.js" charset="utf-8"></script>
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#16212b;--muted:#5d6b78;--line:#d9e0e6;
+--g:#2e9e6b;--y:#f2c14e;--o:#e8743b;--r:#b3202a;--accent:#1f4e79}
+@media (prefers-color-scheme:dark){:root{--bg:#10171d;--panel:#18222b;--ink:#e8eef3;--muted:#98a7b4;--line:#2a3743;--accent:#7fb3e0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Instrument Sans",system-ui,sans-serif}
+h1,h2,h3{font-family:"Bricolage Grotesque",sans-serif;margin:0;letter-spacing:-.01em}
+header{padding:22px clamp(16px,4vw,40px) 6px}
+header h1{font-size:clamp(24px,3.4vw,34px)}
+header p{margin:4px 0 0;color:var(--muted);max-width:70ch}
+main{padding:14px clamp(16px,4vw,40px) 48px;display:grid;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.filters{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:end}
+label{display:grid;gap:4px;font-size:13px;color:var(--muted);font-weight:500}
+select,input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+select[multiple]{min-width:230px;height:84px}
+button{font:inherit;font-weight:600;cursor:pointer;border-radius:6px;border:0;padding:9px 16px;background:var(--accent);color:#fff}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+button:focus-visible,select:focus-visible,input:focus-visible,[role=tab]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.answer{border-left:6px solid var(--r);display:grid;gap:6px}
+.answer h2{font-size:18px}
+.answer .big{font-family:"Bricolage Grotesque";font-size:clamp(20px,2.6vw,28px);font-weight:700}
+.answer .row{display:flex;flex-wrap:wrap;gap:8px 36px;color:var(--muted)}
+.answer .row b{color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
+.kpi{border-top:4px solid var(--accent)}
+.kpi .v{font-family:"Bricolage Grotesque";font-size:36px;font-weight:700;line-height:1.1}
+.kpi .u{font-size:15px;color:var(--muted);font-weight:500}
+.kpi .l{color:var(--muted);font-size:13px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;color:#fff;font-size:13px;font-weight:600}
+.Lancar{background:var(--g)}.Ramai{background:#c9971c}.Padat{background:var(--o)}.Macet{background:var(--r)}
+.tabs{display:flex;gap:4px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+[role=tab]{background:none;color:var(--muted);border-radius:6px 6px 0 0;padding:8px 14px;border-bottom:3px solid transparent}
+[role=tab][aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr));gap:16px}
+.panel h3{font-size:17px;margin-bottom:4px}
+.panel .sub{color:var(--muted);font-size:13px;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500}td.n,th.n{text-align:right}
+.status{color:var(--muted);font-size:13px}
+.err{color:var(--r);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pemantauan kemacetan kota</h1>
+  <p>Kecepatan, volume, dan indeks kemacetan per ruas jalan dan jam. Indeks = 1 − kecepatan aktual ÷ kecepatan referensi (0 = lancar, 100 = berhenti).</p>
+</header>
+<main>
+  <section class="panel filters" aria-label="Filter">
+    <label>Dari jam <input type="number" id="jamAwal" min="0" max="23" value="0"></label>
+    <label>Sampai jam <input type="number" id="jamAkhir" min="0" max="23" value="23"></label>
+    <label>Ruas jalan (kosong = semua)
+      <select id="ruas" multiple>
+        {% for r in ruas %}<option value="{{ r.ruas_id }}">{{ r.nama_ruas }}</option>{% endfor %}
+      </select>
+    </label>
+    <button id="terapkan">Terapkan filter</button>
+    <button id="reset" class="ghost">Atur ulang</button>
+    <span class="status" id="status" role="status"></span>
+  </section>
+
+  <section class="panel answer" id="jawaban" aria-live="polite"></section>
+  <section class="kpis" id="kpis"></section>
+
+  <section class="panel">
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-fig="scatter">Titik observasi</button>
+      <button role="tab" aria-selected="false" data-fig="density">Kepadatan</button>
+      <button role="tab" aria-selected="false" data-fig="choropleth">Per zona</button>
+    </div>
+    <div id="peta"></div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel"><h3>Indeks kemacetan menurut jam</h3><p class="sub">Garis hitam: rata-rata; berwarna: tiga ruas terpadat.</p><div id="line"></div></section>
+    <section class="panel"><h3>Peringkat ruas</h3><p class="sub">Indeks kemacetan rata-rata pada rentang jam terpilih.</p><div id="bar"></div></section>
+  </div>
+  <div class="grid2">
+    <section class="panel"><h3>Ruas × jam</h3><p class="sub">Sel paling merah adalah kombinasi paling padat.</p><div id="heatmap"></div></section>
+    <section class="panel"><h3>10 kombinasi ruas dan jam terpadat</h3><div id="tabel"></div></section>
+  </div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const cfg = {responsive:true, displaylogo:false};
+let DATA = null, tabAktif = "scatter";
+const kelas = s => s.split(" ")[0];
+
+function params(){
+  const ruas = [...$("#ruas").selectedOptions].map(o => o.value).join(",");
+  return new URLSearchParams({jam_awal:$("#jamAwal").value||0, jam_akhir:$("#jamAkhir").value||23, ruas});
+}
+const gelap = window.matchMedia("(prefers-color-scheme: dark)");
+
+function gambar(id, fig){
+  const teks  = gelap.matches ? "#e8eef3" : "#16212b";
+  const garis = gelap.matches ? "#2a3743" : "#d9e0e6";
+  const layout = Object.assign({}, fig.layout);
+  layout.font = Object.assign({}, fig.layout.font, {color: teks});
+  // grafik non-peta punya sumbu x/y; sesuaikan warna garis bantunya
+  ["xaxis", "yaxis"].forEach(a => {
+    if (fig.layout[a]) layout[a] = Object.assign({}, fig.layout[a], {gridcolor: garis, zerolinecolor: garis});
+  });
+  Plotly.react(id, fig.data, layout, cfg);
+}
+
+// render ulang bila tema sistem berubah
+gelap.addEventListener("change", () => { if (DATA) render(DATA); });
+function gambarPeta(){ if(DATA && !DATA.kosong) gambar("peta", DATA.figs[tabAktif]); }
+
+function render(d){
+  DATA = d;
+  if(d.kosong){ $("#jawaban").innerHTML = "<span class='err'>Tidak ada data pada filter ini. Perluas rentang jam atau pilih ruas lain.</span>"; return; }
+  const j = d.jawaban, k = d.kpi;
+  $("#jawaban").innerHTML = `
+    <h2>Jam dan ruas paling padat</h2>
+    <div class="big">${j.kombinasi}</div>
+    <div class="row">
+      <span>Kecepatan rata-rata <b>${j.kombinasi_kec} km/jam</b></span>
+      <span>Indeks <b>${j.kombinasi_indeks}</b></span>
+      <span>Jam terpadat (semua ruas) <b>${j.jam}</b> · indeks ${j.jam_indeks}</span>
+      <span>Ruas terpadat (semua jam) <b>${j.ruas}</b> · indeks ${j.ruas_indeks}</span>
+    </div>`;
+  $("#kpis").innerHTML = `
+    <div class="panel kpi"><div class="l">Kecepatan rata-rata</div><div class="v">${k.kecepatan} <span class="u">km/jam</span></div></div>
+    <div class="panel kpi"><div class="l">Volume kendaraan (total pada sampel)</div><div class="v">${k.volume.toLocaleString("id-ID")} <span class="u">kendaraan</span></div><div class="l">rata-rata ${k.volume_rata}/jam per ruas</div></div>
+    <div class="panel kpi"><div class="l">Indeks kemacetan</div><div class="v">${k.indeks} <span class="badge ${kelas(k.kategori)}">${k.kategori}</span></div><div class="l">${k.jumlah_obs.toLocaleString("id-ID")} observasi</div></div>`;
+  gambarPeta();
+  ["line","bar","heatmap"].forEach(id => gambar(id, d.figs[id]));
+  $("#tabel").innerHTML = `<table><thead><tr><th>Ruas</th><th>Jam</th><th class="n">Km/jam</th><th class="n">Volume</th><th class="n">Indeks</th><th>Status</th></tr></thead><tbody>` +
+    d.tabel.map(r => `<tr><td>${r.ruas}</td><td>${r.jam}</td><td class="n">${r.kecepatan}</td><td class="n">${r.volume}</td><td class="n">${r.indeks}</td><td><span class="badge ${kelas(r.status)}">${r.status}</span></td></tr>`).join("") + `</tbody></table>`;
+}
+
+async function muat(){
+  $("#status").textContent = "Memuat data…";
+  try{
+    const res = await fetch("/api/dashboard?" + params());
+    const d = await res.json();
+    if(d.error) throw new Error(d.error);
+    render(d); $("#status").textContent = "";
+  }catch(e){ $("#status").innerHTML = "<span class='err'>Gagal memuat: " + e.message + ". Periksa koneksi database di .env.</span>"; }
+}
+
+document.querySelectorAll("[role=tab]").forEach(t => t.addEventListener("click", () => {
+  document.querySelectorAll("[role=tab]").forEach(x => x.setAttribute("aria-selected", x === t));
+  tabAktif = t.dataset.fig; gambarPeta();
+}));
+$("#terapkan").onclick = muat;
+$("#reset").onclick = () => { $("#jamAwal").value = 0; $("#jamAkhir").value = 23; [...$("#ruas").options].forEach(o => o.selected = false); muat(); };
+muat();
+</script>
+</body>
+</html>
